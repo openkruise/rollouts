@@ -156,6 +156,9 @@ func (r *RolloutReconciler) calculateRolloutStatus(rollout *v1beta1.Rollout) (re
 			newStatus.Message = "rollout is healthy"
 		}
 	}
+	if newStatus.CanaryStatus != nil {
+		newStatus.CanaryStatus.Replicas = &workload.Replicas
+	}
 	return false, newStatus, nil
 }
 

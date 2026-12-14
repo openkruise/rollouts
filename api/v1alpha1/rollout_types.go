@@ -248,6 +248,9 @@ type CanaryStatus struct {
 	CanaryRevision string `json:"canaryRevision"`
 	// pod template hash is used as service selector label
 	PodTemplateHash string `json:"podTemplateHash"`
+	// Replicas is the last observed desired replica count of the referenced workload.
+	// +optional
+	Replicas *int32 `json:"replicas,omitempty"`
 	// CanaryReplicas the numbers of canary revision pods
 	CanaryReplicas int32 `json:"canaryReplicas"`
 	// CanaryReadyReplicas the numbers of ready canary revision pods

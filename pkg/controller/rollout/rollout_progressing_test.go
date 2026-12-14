@@ -68,6 +68,7 @@ func TestReconcileRolloutProgressing(t *testing.T) {
 				s.CanaryStatus.RolloutHash = "f55bvd874d5f2fzvw46bv966x4bwbdv4wx6bd9f7b46ww788954b8z8w29b7wxfd"
 				s.CanaryStatus.StableRevision = "pod-template-hash-v1"
 				s.CanaryStatus.CanaryRevision = "88bd5dbfd"
+				s.CanaryStatus.Replicas = utilpointer.Int32(10)
 				s.CanaryStatus.CurrentStepIndex = 1
 				// s.CanaryStatus.NextStepIndex will be initialized as 0 in ReconcileRolloutProgressing.
 				// util.NextBatchIndex(rollout, s.CanaryStatus.CurrentStepIndex), which is 2 here.
@@ -108,6 +109,7 @@ func TestReconcileRolloutProgressing(t *testing.T) {
 				s.CanaryStatus.RolloutHash = "f55bvd874d5f2fzvw46bv966x4bwbdv4wx6bd9f7b46ww788954b8z8w29b7wxfd"
 				s.CanaryStatus.StableRevision = "pod-template-hash-v1"
 				s.CanaryStatus.CanaryRevision = "88bd5dbfd"
+				s.CanaryStatus.Replicas = utilpointer.Int32(10)
 				s.CanaryStatus.CurrentStepIndex = 1
 				s.CanaryStatus.NextStepIndex = 2
 				s.CanaryStatus.CurrentStepState = v1beta1.CanaryStepStateInit

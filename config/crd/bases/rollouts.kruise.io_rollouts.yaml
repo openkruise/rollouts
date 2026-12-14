@@ -537,6 +537,11 @@ spec:
                   podTemplateHash:
                     description: pod template hash is used as service selector label
                     type: string
+                  replicas:
+                    description: Replicas is the last observed desired replica count
+                      of the referenced workload.
+                    format: int32
+                    type: integer
                   rolloutHash:
                     description: RolloutHash from rollout.spec object
                     type: string
@@ -1885,6 +1890,11 @@ spec:
                   podTemplateHash:
                     description: pod template hash is used as service selector label
                     type: string
+                  replicas:
+                    description: Replicas is the last observed desired replica count
+                      of the referenced workload.
+                    format: int32
+                    type: integer
                   rolloutHash:
                     description: RolloutHash from rollout.spec object
                     type: string
