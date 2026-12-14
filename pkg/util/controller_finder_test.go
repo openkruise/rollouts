@@ -362,6 +362,53 @@ func TestGetWorkloadForRef(t *testing.T) {
 			},
 		},
 		{
+			name: "deployment in rollback, and the stable replicaset has been scaled down to 0",
+			getRollout: func() *rolloutv1beta1.Rollout {
+				rollout := demoRollout.DeepCopy()
+				rollout.Spec.WorkloadRef = rolloutv1beta1.ObjectRef{
+					APIVersion: "apps/v1",
+					Kind:       "Deployment",
+					Name:       "deployment-demo",
+				}
+				rollout.Spec.Strategy = rolloutv1beta1.RolloutStrategy{
+					Canary: &rolloutv1beta1.CanaryStrategy{},
+				}
+				return rollout
+			},
+			getWorkload: func() (*apps.Deployment, *apps.ReplicaSet, *appsv1alpha1.CloneSet, *apps.DaemonSet, []*apps.ControllerRevision) {
+				dep := deployment.DeepCopy()
+				dep.Labels[rolloutv1alpha1.DeploymentStableRevisionLabel] = "stable"
+				dep.Annotations[InRolloutProgressingAnnotation] = "true"
+				rs := generateRS(*dep)
+				rs.Namespace = namespace
+				// all pods have been upgraded in the last batch, so the stable replicaset
+				// that the deployment is rolled back to has no replicas yet
+				rs.Spec.Replicas = pointer.Int32(0)
+				rs.Labels[apps.DefaultDeploymentUniqueLabelKey] = "stable"
+				return dep, &rs, nil, nil, nil
+			},
+			expectWorkload: func() *Workload {
+				return &Workload{
+					TypeMeta: metav1.TypeMeta{
+						Kind:       "Deployment",
+						APIVersion: "apps/v1",
+					},
+					ObjectMeta: metav1.ObjectMeta{
+						Namespace: "unit-test",
+						Name:      "deployment-demo",
+					},
+					Replicas:             10,
+					StableRevision:       "stable",
+					CanaryRevision:       "cd68dc9",
+					PodTemplateHash:      "stable",
+					RevisionLabelKey:     "pod-template-hash",
+					IsStatusConsistent:   true,
+					InRolloutProgressing: true,
+					IsInRollback:         true,
+				}
+			},
+		},
+		{
 			name: "deployment not consistent",
 			getRollout: func() *rolloutv1beta1.Rollout {
 				rollout := demoRollout.DeepCopy()
