@@ -180,42 +180,74 @@ func TestCalculateRolloutStatus(t *testing.T) {
 }
 
 func TestReconcileCanaryStatusReplicasWhenWorkloadScales(t *testing.T) {
-	ctx := context.Background()
-	rollout := rolloutDemo.DeepCopy()
-	rollout.Spec.Strategy.Canary.EnableExtraWorkloadForCanary = false
-	rollout.Status = v1beta1.RolloutStatus{}
-	deployment := deploymentDemo.DeepCopy()
-	delete(deployment.Annotations, util.InRolloutProgressingAnnotation)
-	fc := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(rollout, deployment).
-		WithObjects(rollout, deployment).
-		Build()
-	r := &RolloutReconciler{Client: fc, finder: util.NewControllerFinder(fc)}
-	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rollout)}
+	cases := []struct {
+		name          string
+		extraWorkload bool
+	}{
+		{name: "partition"},
+		{name: "separate canary workload", extraWorkload: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			rollout := rolloutDemo.DeepCopy()
+			rollout.Spec.Strategy.Canary.EnableExtraWorkloadForCanary = tc.extraWorkload
+			rollout.Status = v1beta1.RolloutStatus{}
+			deployment := deploymentDemo.DeepCopy()
+			delete(deployment.Annotations, util.InRolloutProgressingAnnotation)
+			stableRS := rsDemo.DeepCopy()
+			fc := fake.NewClientBuilder().WithScheme(scheme).
+				WithStatusSubresource(rollout, deployment).
+				WithObjects(rollout, deployment, stableRS).
+				Build()
+			r := &RolloutReconciler{Client: fc, finder: util.NewControllerFinder(fc)}
+			req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(rollout)}
 
-	// The first reconciliation moves the Rollout to Healthy. The next sets its canary status.
-	_, err := r.Reconcile(ctx, req)
-	require.NoError(t, err)
-	_, err = r.Reconcile(ctx, req)
-	require.NoError(t, err)
-	require.NoError(t, fc.Get(ctx, req.NamespacedName, rollout))
-	require.Equal(t, v1beta1.RolloutPhaseHealthy, rollout.Status.Phase)
-	require.NotNil(t, rollout.Status.CanaryStatus)
-	require.Equal(t, utilpointer.Int32(10), rollout.Status.CanaryStatus.Replicas)
+			// The first reconciliation moves the Rollout to Healthy. The next sets its canary status.
+			_, err := r.Reconcile(ctx, req)
+			require.NoError(t, err)
+			_, err = r.Reconcile(ctx, req)
+			require.NoError(t, err)
+			require.NoError(t, fc.Get(ctx, req.NamespacedName, rollout))
+			require.Equal(t, v1beta1.RolloutPhaseHealthy, rollout.Status.Phase)
+			require.NotNil(t, rollout.Status.CanaryStatus)
+			require.Equal(t, utilpointer.Int32(10), rollout.Status.CanaryStatus.Replicas)
 
-	for _, replicas := range []int32{16, 0} {
-		require.NoError(t, fc.Get(ctx, client.ObjectKeyFromObject(deployment), deployment))
-		deployment.Spec.Replicas = utilpointer.Int32(replicas)
-		deployment.Generation++
-		require.NoError(t, fc.Update(ctx, deployment))
-		deployment.Status.ObservedGeneration = deployment.Generation
-		require.NoError(t, fc.Status().Update(ctx, deployment))
+			for _, replicas := range []int32{16, 0, 8} {
+				previousStatus := rollout.Status.DeepCopy()
+				require.NoError(t, fc.Get(ctx, client.ObjectKeyFromObject(deployment), deployment))
+				deployment.Spec.Replicas = utilpointer.Int32(replicas)
+				deployment.Generation++
+				require.NoError(t, fc.Update(ctx, deployment))
 
-		_, err := r.Reconcile(ctx, req)
-		require.NoError(t, err)
-		require.NoError(t, fc.Get(ctx, req.NamespacedName, rollout))
-		require.Equal(t, v1beta1.RolloutPhaseHealthy, rollout.Status.Phase)
-		require.NotNil(t, rollout.Status.CanaryStatus)
-		require.Equal(t, utilpointer.Int32(replicas), rollout.Status.CanaryStatus.Replicas)
+				result, err := r.Reconcile(ctx, req)
+				require.NoError(t, err)
+				require.Positive(t, result.RequeueAfter)
+				require.NoError(t, fc.Get(ctx, req.NamespacedName, rollout))
+				require.Equal(t, *previousStatus, rollout.Status)
+
+				require.NoError(t, fc.Get(ctx, client.ObjectKeyFromObject(stableRS), stableRS))
+				stableRS.Spec.Replicas = utilpointer.Int32(replicas)
+				require.NoError(t, fc.Update(ctx, stableRS))
+				deployment.Status.ObservedGeneration = deployment.Generation
+				require.NoError(t, fc.Status().Update(ctx, deployment))
+
+				result, err = r.Reconcile(ctx, req)
+				require.NoError(t, err)
+				require.NoError(t, fc.Get(ctx, req.NamespacedName, rollout))
+				require.Equal(t, v1beta1.RolloutPhaseHealthy, rollout.Status.Phase)
+				require.NotNil(t, rollout.Status.CanaryStatus)
+				require.NotNil(t, rollout.Status.CanaryStatus.Replicas)
+				require.Equal(t, replicas, *rollout.Status.CanaryStatus.Replicas)
+				if tc.extraWorkload && replicas == 0 {
+					// Rollout progression still waits for an active stable ReplicaSet.
+					require.Positive(t, result.RequeueAfter)
+					previousStatus.CanaryStatus.Replicas = utilpointer.Int32(0)
+					require.Equal(t, *previousStatus, rollout.Status)
+				} else {
+					require.Zero(t, result.RequeueAfter)
+				}
+			}
+		})
 	}
 }

@@ -86,9 +86,17 @@ func (r *RolloutReconciler) calculateRolloutStatus(rollout *v1beta1.Rollout) (re
 		return false, newStatus, nil
 	}
 	klog.V(5).Infof("rollout(%s/%s) fetch workload(%s)", rollout.Namespace, rollout.Name, util.DumpJSON(workload))
-	// workload status generation is not equal to workload.generation
+	// Wait for workload status and revision information before advancing the rollout.
 	if !workload.IsStatusConsistent {
 		klog.Infof("rollout(%s/%s) workload status is inconsistent, then wait a moment", rollout.Namespace, rollout.Name)
+		replicas := workload.ObservedReplicas()
+		canaryStatus := rollout.Status.CanaryStatus
+		if replicas != nil && canaryStatus != nil && !reflect.DeepEqual(canaryStatus.Replicas, replicas) {
+			// Publish only the replica count while the rollout is waiting.
+			newStatus = rollout.Status.DeepCopy()
+			newStatus.CanaryStatus.Replicas = replicas
+			return true, newStatus, nil
+		}
 		return true, nil, nil
 	}
 	// update workload generation to canaryStatus.ObservedWorkloadGeneration
@@ -157,7 +165,7 @@ func (r *RolloutReconciler) calculateRolloutStatus(rollout *v1beta1.Rollout) (re
 		}
 	}
 	if newStatus.CanaryStatus != nil {
-		newStatus.CanaryStatus.Replicas = &workload.Replicas
+		newStatus.CanaryStatus.Replicas = workload.ObservedReplicas()
 	}
 	return false, newStatus, nil
 }
