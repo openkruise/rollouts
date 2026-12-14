@@ -4,7 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	// "reflect"
+	"reflect"
+	"sort"
 	"strconv"
 	"testing"
 
@@ -679,6 +680,46 @@ func TestGetWorkloadForRef(t *testing.T) {
 				t.Fatal(res)
 			}
 		})
+	}
+}
+
+func TestGetReplicaSetsForDeploymentScaledDown(t *testing.T) {
+	dep := deployment.DeepCopy()
+	active := generateRS(*dep)
+	active.Name = "replicaset-active"
+	active.Namespace = dep.Namespace
+	active.Spec.Replicas = pointer.Int32(3)
+	scaledDown := generateRS(*dep)
+	scaledDown.Name = "replicaset-scaled-down"
+	scaledDown.Namespace = dep.Namespace
+	scaledDown.Spec.Replicas = pointer.Int32(0)
+
+	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dep, &active, &scaledDown).Build()
+	finder := NewControllerFinder(cli)
+
+	names := func(rss []*apps.ReplicaSet) []string {
+		var out []string
+		for _, rs := range rss {
+			out = append(out, rs.Name)
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	rss, err := finder.GetReplicaSetsForDeployment(dep)
+	if err != nil {
+		t.Fatalf("GetReplicaSetsForDeployment: unexpected error: %v", err)
+	}
+	if got, want := names(rss), []string{"replicaset-active"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("GetReplicaSetsForDeployment: expected %v, got %v", want, got)
+	}
+
+	rss, err = finder.getReplicaSetsForDeployment(dep, true)
+	if err != nil {
+		t.Fatalf("getReplicaSetsForDeployment(includeScaledDown=true): unexpected error: %v", err)
+	}
+	if got, want := names(rss), []string{"replicaset-active", "replicaset-scaled-down"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("getReplicaSetsForDeployment(includeScaledDown=true): expected %v, got %v", want, got)
 	}
 }
 
