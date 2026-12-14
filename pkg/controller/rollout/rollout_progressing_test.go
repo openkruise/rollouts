@@ -339,7 +339,7 @@ func TestReconcileRolloutProgressing(t *testing.T) {
 				obj.Status.CanaryStatus.CurrentStepIndex = 4
 				obj.Status.CanaryStatus.CurrentStepState = v1beta1.CanaryStepStateCompleted
 				// given that the selector of stable Service is removed
-				// we will go on it the next step, i.e. patch restoreGateway
+				// we will go on it the next step, i.e. resume workload
 				obj.Status.CanaryStatus.FinalisingStep = v1beta1.FinalisingStepRestoreStableService
 				cond := util.GetRolloutCondition(obj.Status, v1beta1.RolloutConditionProgressing)
 				cond.Reason = v1alpha1.ProgressingReasonFinalising
@@ -364,7 +364,7 @@ func TestReconcileRolloutProgressing(t *testing.T) {
 				s.CanaryStatus.PodTemplateHash = "pod-template-hash-v2"
 				s.CanaryStatus.CurrentStepIndex = 4
 				s.CanaryStatus.NextStepIndex = 0
-				s.CanaryStatus.FinalisingStep = v1beta1.FinalisingStepRouteTrafficToStable
+				s.CanaryStatus.FinalisingStep = v1beta1.FinalisingStepResumeWorkload
 				s.CanaryStatus.CurrentStepState = v1beta1.CanaryStepStateCompleted
 				cond := util.GetRolloutCondition(*s, v1beta1.RolloutConditionProgressing)
 				cond.Reason = v1alpha1.ProgressingReasonFinalising
@@ -476,7 +476,7 @@ func TestReconcileRolloutProgressing(t *testing.T) {
 				obj.Status.CanaryStatus.CurrentStepIndex = 4
 				obj.Status.CanaryStatus.CurrentStepState = v1beta1.CanaryStepStateCompleted
 				// the batchRelease has completed (ie. br.Status.Phase is completed),
-				// we expect the finalizing step to be next step, i.e. deleteBatchRelease
+				// we expect the finalizing step to be next step, i.e. restore gateway
 				obj.Status.CanaryStatus.FinalisingStep = v1beta1.FinalisingStepResumeWorkload
 				cond := util.GetRolloutCondition(obj.Status, v1beta1.RolloutConditionProgressing)
 				cond.Reason = v1alpha1.ProgressingReasonFinalising
@@ -500,7 +500,7 @@ func TestReconcileRolloutProgressing(t *testing.T) {
 				s.CanaryStatus.PodTemplateHash = "pod-template-hash-v2"
 				s.CanaryStatus.CurrentStepIndex = 4
 				s.CanaryStatus.NextStepIndex = 0
-				s.CanaryStatus.FinalisingStep = v1beta1.FinalisingStepReleaseWorkloadControl
+				s.CanaryStatus.FinalisingStep = v1beta1.FinalisingStepRouteTrafficToStable
 				s.CanaryStatus.CurrentStepState = v1beta1.CanaryStepStateCompleted
 				cond2 := util.GetRolloutCondition(*s, v1beta1.RolloutConditionProgressing)
 				cond2.Reason = v1alpha1.ProgressingReasonFinalising

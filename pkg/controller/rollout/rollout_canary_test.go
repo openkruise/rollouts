@@ -803,3 +803,86 @@ func TestDoCanaryJump(t *testing.T) {
 		})
 	}
 }
+
+func TestNextCanaryTask(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason string
+		expect []v1beta1.FinalisingStepType
+	}{
+		{
+			// the gateway resources must be restored only after the stable workload is fully upgraded,
+			// so that matched traffic (e.g. swimlane / A/B testing) keeps hitting the new version.
+			name:   "success",
+			reason: v1beta1.FinaliseReasonSuccess,
+			expect: []v1beta1.FinalisingStepType{
+				v1beta1.FinalisingStepRestoreStableService,
+				v1beta1.FinalisingStepResumeWorkload,
+				v1beta1.FinalisingStepRouteTrafficToStable,
+				v1beta1.FinalisingStepRemoveCanaryService,
+				v1beta1.FinalisingStepReleaseWorkloadControl,
+			},
+		},
+		{
+			name:   "rollback",
+			reason: v1beta1.FinaliseReasonRollback,
+			expect: []v1beta1.FinalisingStepType{
+				v1beta1.FinalisingStepRouteTrafficToStable,
+				v1beta1.FinalisingStepResumeWorkload,
+				v1beta1.FinalisingStepReleaseWorkloadControl,
+				v1beta1.FinalisingStepRestoreStableService,
+				v1beta1.FinalisingStepRemoveCanaryService,
+			},
+		},
+		{
+			name:   "continuous",
+			reason: v1beta1.FinaliseReasonContinuous,
+			expect: []v1beta1.FinalisingStepType{
+				v1beta1.FinalisingStepRestoreStableService,
+				v1beta1.FinalisingStepRouteTrafficToStable,
+				v1beta1.FinalisingStepRemoveCanaryService,
+				v1beta1.FinalisingStepResumeWorkload,
+				v1beta1.FinalisingStepReleaseWorkloadControl,
+			},
+		},
+		{
+			name:   "disabled",
+			reason: v1beta1.FinaliseReasonDisalbed,
+			expect: []v1beta1.FinalisingStepType{
+				v1beta1.FinalisingStepRestoreStableService,
+				v1beta1.FinalisingStepRouteTrafficToStable,
+				v1beta1.FinalisingStepRemoveCanaryService,
+				v1beta1.FinalisingStepResumeWorkload,
+				v1beta1.FinalisingStepReleaseWorkloadControl,
+			},
+		},
+		{
+			name:   "deleting",
+			reason: v1beta1.FinaliseReasonDelete,
+			expect: []v1beta1.FinalisingStepType{
+				v1beta1.FinalisingStepRestoreStableService,
+				v1beta1.FinalisingStepRouteTrafficToStable,
+				v1beta1.FinalisingStepRemoveCanaryService,
+				v1beta1.FinalisingStepResumeWorkload,
+				v1beta1.FinalisingStepReleaseWorkloadControl,
+			},
+		},
+	}
+
+	for _, cs := range cases {
+		t.Run(cs.name, func(t *testing.T) {
+			var got []v1beta1.FinalisingStepType
+			step := nextCanaryTask(cs.reason, "")
+			for step != v1beta1.FinalisingStepTypeEnd {
+				got = append(got, step)
+				if len(got) > len(cs.expect) {
+					break
+				}
+				step = nextCanaryTask(cs.reason, step)
+			}
+			if !reflect.DeepEqual(got, cs.expect) {
+				t.Fatalf("expect finalising steps %v, but got %v", cs.expect, got)
+			}
+		})
+	}
+}
