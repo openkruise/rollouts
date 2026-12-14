@@ -4,7 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	// "reflect"
+	"reflect"
+	"sort"
 	"strconv"
 	"testing"
 
@@ -362,6 +363,53 @@ func TestGetWorkloadForRef(t *testing.T) {
 			},
 		},
 		{
+			name: "deployment in rollback, and the stable replicaset has been scaled down to 0",
+			getRollout: func() *rolloutv1beta1.Rollout {
+				rollout := demoRollout.DeepCopy()
+				rollout.Spec.WorkloadRef = rolloutv1beta1.ObjectRef{
+					APIVersion: "apps/v1",
+					Kind:       "Deployment",
+					Name:       "deployment-demo",
+				}
+				rollout.Spec.Strategy = rolloutv1beta1.RolloutStrategy{
+					Canary: &rolloutv1beta1.CanaryStrategy{},
+				}
+				return rollout
+			},
+			getWorkload: func() (*apps.Deployment, *apps.ReplicaSet, *appsv1alpha1.CloneSet, *apps.DaemonSet, []*apps.ControllerRevision) {
+				dep := deployment.DeepCopy()
+				dep.Labels[rolloutv1alpha1.DeploymentStableRevisionLabel] = "stable"
+				dep.Annotations[InRolloutProgressingAnnotation] = "true"
+				rs := generateRS(*dep)
+				rs.Namespace = namespace
+				// all pods have been upgraded in the last batch, so the stable replicaset
+				// that the deployment is rolled back to has no replicas yet
+				rs.Spec.Replicas = pointer.Int32(0)
+				rs.Labels[apps.DefaultDeploymentUniqueLabelKey] = "stable"
+				return dep, &rs, nil, nil, nil
+			},
+			expectWorkload: func() *Workload {
+				return &Workload{
+					TypeMeta: metav1.TypeMeta{
+						Kind:       "Deployment",
+						APIVersion: "apps/v1",
+					},
+					ObjectMeta: metav1.ObjectMeta{
+						Namespace: "unit-test",
+						Name:      "deployment-demo",
+					},
+					Replicas:             10,
+					StableRevision:       "stable",
+					CanaryRevision:       "cd68dc9",
+					PodTemplateHash:      "stable",
+					RevisionLabelKey:     "pod-template-hash",
+					IsStatusConsistent:   true,
+					InRolloutProgressing: true,
+					IsInRollback:         true,
+				}
+			},
+		},
+		{
 			name: "deployment not consistent",
 			getRollout: func() *rolloutv1beta1.Rollout {
 				rollout := demoRollout.DeepCopy()
@@ -632,6 +680,46 @@ func TestGetWorkloadForRef(t *testing.T) {
 				t.Fatal(res)
 			}
 		})
+	}
+}
+
+func TestGetReplicaSetsForDeploymentScaledDown(t *testing.T) {
+	dep := deployment.DeepCopy()
+	active := generateRS(*dep)
+	active.Name = "replicaset-active"
+	active.Namespace = dep.Namespace
+	active.Spec.Replicas = pointer.Int32(3)
+	scaledDown := generateRS(*dep)
+	scaledDown.Name = "replicaset-scaled-down"
+	scaledDown.Namespace = dep.Namespace
+	scaledDown.Spec.Replicas = pointer.Int32(0)
+
+	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dep, &active, &scaledDown).Build()
+	finder := NewControllerFinder(cli)
+
+	names := func(rss []*apps.ReplicaSet) []string {
+		var out []string
+		for _, rs := range rss {
+			out = append(out, rs.Name)
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	rss, err := finder.GetReplicaSetsForDeployment(dep)
+	if err != nil {
+		t.Fatalf("GetReplicaSetsForDeployment: unexpected error: %v", err)
+	}
+	if got, want := names(rss), []string{"replicaset-active"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("GetReplicaSetsForDeployment: expected %v, got %v", want, got)
+	}
+
+	rss, err = finder.getReplicaSetsForDeployment(dep, true)
+	if err != nil {
+		t.Fatalf("getReplicaSetsForDeployment(includeScaledDown=true): unexpected error: %v", err)
+	}
+	if got, want := names(rss), []string{"replicaset-active", "replicaset-scaled-down"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("getReplicaSetsForDeployment(includeScaledDown=true): expected %v, got %v", want, got)
 	}
 }
 

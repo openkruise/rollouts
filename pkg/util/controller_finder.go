@@ -334,8 +334,11 @@ func (r *ControllerFinder) getAdvancedDeployment(namespace string, ref *rolloutv
 	if _, ok = workload.Annotations[InRolloutProgressingAnnotation]; !ok {
 		return workload, nil
 	}
-	// set pod template hash for canary
-	rss, err := r.GetReplicaSetsForDeployment(deployment)
+	// set pod template hash for canary.
+	// ReplicaSets that have been scaled down to 0 must be included here, otherwise a rollback
+	// to a revision whose ReplicaSet has already been scaled down (e.g., after the last batch)
+	// cannot be recognized and would be treated as a new release.
+	rss, err := r.getReplicaSetsForDeployment(deployment, true)
 	if err != nil {
 		return &Workload{IsStatusConsistent: false}, err
 	}
@@ -477,6 +480,12 @@ func (r *ControllerFinder) getLatestCanaryDeployment(stable *apps.Deployment) (*
 }
 
 func (r *ControllerFinder) GetReplicaSetsForDeployment(obj *apps.Deployment) ([]*apps.ReplicaSet, error) {
+	return r.getReplicaSetsForDeployment(obj, false)
+}
+
+// getReplicaSetsForDeployment lists the ReplicaSets owned by the Deployment. ReplicaSets whose
+// spec.replicas is 0 are filtered out unless includeScaledDown is true.
+func (r *ControllerFinder) getReplicaSetsForDeployment(obj *apps.Deployment, includeScaledDown bool) ([]*apps.ReplicaSet, error) {
 	// List ReplicaSets owned by this Deployment
 	rsList := &apps.ReplicaSetList{}
 	selector, err := metav1.LabelSelectorAsSelector(obj.Spec.Selector)
@@ -493,7 +502,7 @@ func (r *ControllerFinder) GetReplicaSetsForDeployment(obj *apps.Deployment) ([]
 	var rss []*apps.ReplicaSet
 	for i := range rsList.Items {
 		rs := rsList.Items[i]
-		if !rs.DeletionTimestamp.IsZero() || (rs.Spec.Replicas != nil && *rs.Spec.Replicas == 0) {
+		if !rs.DeletionTimestamp.IsZero() || (!includeScaledDown && rs.Spec.Replicas != nil && *rs.Spec.Replicas == 0) {
 			continue
 		}
 		if ref := metav1.GetControllerOf(&rs); ref != nil {
