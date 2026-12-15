@@ -24,6 +24,7 @@ jobs:
         with:
           ruby-version: 2.6
       - name: Install dependencies
-        run: gem install license_finder
+        run: gem install rubyzip -v 2.4.1 && gem install license_finder  
+        # run: gem install license_finder
       - name: Run tests
         run: license_finder --decisions_file .license/dependency_decisions.yml
