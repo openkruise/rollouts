@@ -44,6 +44,8 @@ type Workload struct {
 
 	// replicas
 	Replicas int32
+	// The desired count may be available before the stable revision is known.
+	replicasWithoutRevision *int32
 	// stable revision
 	StableRevision string
 	// canary revision
@@ -63,6 +65,14 @@ type Workload struct {
 	// whether the status consistent with the spec
 	// workload.generation == status.observedGeneration
 	IsStatusConsistent bool
+}
+
+// ObservedReplicas returns the desired replica count once the workload controller has observed it.
+func (w *Workload) ObservedReplicas() *int32 {
+	if w.IsStatusConsistent {
+		return &w.Replicas
+	}
+	return w.replicasWithoutRevision
 }
 
 // ControllerFinderFunc is a function type that maps a pod to a list of
@@ -373,8 +383,11 @@ func (r *ControllerFinder) getDeployment(namespace string, ref *rolloutv1beta1.O
 	}
 	// stable replicaSet
 	stableRs, err := r.GetDeploymentStableRs(stable)
-	if err != nil || stableRs == nil {
+	if err != nil {
 		return &Workload{IsStatusConsistent: false}, err
+	}
+	if stableRs == nil {
+		return &Workload{replicasWithoutRevision: stable.Spec.Replicas}, nil
 	}
 
 	workload := &Workload{

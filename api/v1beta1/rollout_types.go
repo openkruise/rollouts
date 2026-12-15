@@ -453,6 +453,9 @@ type CanaryStatus struct {
 	// CanaryRevision is calculated by rollout based on podTemplateHash, and the internal logic flow uses
 	// It may be different from rs podTemplateHash in different k8s versions, so it cannot be used as service selector label
 	CanaryRevision string `json:"canaryRevision"`
+	// Replicas is the last observed desired replica count of the referenced workload.
+	// +optional
+	Replicas *int32 `json:"replicas,omitempty"`
 	// CanaryReplicas the numbers of canary revision pods
 	CanaryReplicas int32 `json:"canaryReplicas"`
 	// CanaryReadyReplicas the numbers of ready canary revision pods

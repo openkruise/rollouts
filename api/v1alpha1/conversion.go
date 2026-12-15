@@ -119,6 +119,7 @@ func (src *Rollout) ConvertTo(dst conversion.Hub) error {
 				NextStepIndex:              src.Status.CanaryStatus.NextStepIndex,
 			},
 			CanaryRevision:      src.Status.CanaryStatus.CanaryRevision,
+			Replicas:            src.Status.CanaryStatus.Replicas,
 			CanaryReplicas:      src.Status.CanaryStatus.CanaryReplicas,
 			CanaryReadyReplicas: src.Status.CanaryStatus.CanaryReadyReplicas,
 		}
@@ -257,6 +258,7 @@ func (dst *Rollout) ConvertFrom(src conversion.Hub) error {
 			StableRevision:             srcV1beta1.Status.CanaryStatus.StableRevision,
 			CanaryRevision:             srcV1beta1.Status.CanaryStatus.CanaryRevision,
 			PodTemplateHash:            srcV1beta1.Status.CanaryStatus.PodTemplateHash,
+			Replicas:                   srcV1beta1.Status.CanaryStatus.Replicas,
 			CanaryReplicas:             srcV1beta1.Status.CanaryStatus.CanaryReplicas,
 			CanaryReadyReplicas:        srcV1beta1.Status.CanaryStatus.CanaryReadyReplicas,
 			CurrentStepIndex:           srcV1beta1.Status.CanaryStatus.CurrentStepIndex,

@@ -19,6 +19,7 @@ package rollout
 import (
 	"context"
 	"flag"
+	"fmt"
 	"sync"
 	"time"
 
@@ -141,8 +142,15 @@ func (r *RolloutReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err != nil {
 		return ctrl.Result{}, err
 	} else if retry {
-		recheckTime := time.Now().Add(time.Duration(defaultGracePeriodSeconds) * time.Second)
-		return ctrl.Result{RequeueAfter: time.Until(recheckTime)}, nil
+		if newStatus != nil {
+			updated := rollout.DeepCopy()
+			updated.Status = *newStatus
+			patch := client.MergeFromWithOptions(rollout, client.MergeFromWithOptimisticLock{})
+			if err := r.Status().Patch(ctx, updated, patch); err != nil {
+				return ctrl.Result{}, fmt.Errorf("update observed replicas for Rollout %s: %w", req.NamespacedName, err)
+			}
+		}
+		return ctrl.Result{RequeueAfter: time.Duration(defaultGracePeriodSeconds) * time.Second}, nil
 	}
 	var recheckTime *time.Time
 
