@@ -136,10 +136,11 @@ func DeepHashObject(hasher hash.Hash, objectToWrite interface{}) {
 
 // ComputeHash returns a hash value calculated from pod template and
 // a collisionCount to avoid hash collision. The hash will be safe encoded to
-// avoid bad words.
+// avoid bad words. It is stable across k8s.io/api upgrades that only add pod spec fields.
 func ComputeHash(template *v1.PodTemplateSpec, collisionCount *int32) string {
 	podTemplateSpecHasher := fnv.New32a()
-	DeepHashObject(podTemplateSpecHasher, *template)
+	// not DeepHashObject: see hash_compat.go for why zero valued new pod spec fields are left out
+	podTemplateSpecHasher.Write([]byte(spewPodTemplate(template)))
 
 	// Add collisionCount in the hash if it exists.
 	if collisionCount != nil {
