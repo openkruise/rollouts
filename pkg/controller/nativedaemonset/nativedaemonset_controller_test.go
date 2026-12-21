@@ -1847,3 +1847,61 @@ func (c *errorClient) Delete(ctx context.Context, obj client.Object, opts ...cli
 	}
 	return c.Client.Delete(ctx, obj, opts...)
 }
+
+// A pod of the old revision that is already terminating has been deleted for this batch: the
+// DaemonSet controller replaces it with an updated pod. A reconcile running before the
+// replacement is visible must not delete another pod (the batch would overshoot).
+func TestAnalyzePods_TerminatingOldPodCountsTowardsBatch(t *testing.T) {
+	r := &ReconcileNativeDaemonSet{expectations: expectations.NewResourceExpectations()}
+	ds := createTestDaemonSet(testDSName, testNamespace, map[string]string{})
+	ds.Spec.UpdateStrategy.RollingUpdate.MaxUnavailable = &intstr.IntOrString{Type: intstr.Int, IntVal: 3}
+	now := metav1.Now()
+
+	tests := []struct {
+		name                 string
+		pods                 []*corev1.Pod
+		desired              int32
+		expectedNeedToDelete int32
+	}{
+		{
+			name: "batch of 1, its pod is terminating and the replacement does not exist yet",
+			pods: []*corev1.Pod{
+				createTestPodWithReadiness("pod-1", testNamespace, testDSName, "old-revision", true, &now, true),
+				createTestPodWithReadiness("pod-2", testNamespace, testDSName, "old-revision", true, nil, true),
+				createTestPodWithReadiness("pod-3", testNamespace, testDSName, "old-revision", true, nil, true),
+			},
+			desired:              1,
+			expectedNeedToDelete: 0,
+		},
+		{
+			name: "batch of 2, one pod terminating, one more needs deleting",
+			pods: []*corev1.Pod{
+				createTestPodWithReadiness("pod-1", testNamespace, testDSName, "old-revision", true, &now, true),
+				createTestPodWithReadiness("pod-2", testNamespace, testDSName, "old-revision", true, nil, true),
+				createTestPodWithReadiness("pod-3", testNamespace, testDSName, "old-revision", true, nil, true),
+			},
+			desired:              2,
+			expectedNeedToDelete: 1,
+		},
+		{
+			name: "terminating pod plus updated pod already satisfy batch of 2",
+			pods: []*corev1.Pod{
+				createTestPodWithReadiness("pod-1", testNamespace, testDSName, "old-revision", true, &now, true),
+				createTestPodWithReadiness("pod-2", testNamespace, testDSName, testRevision, true, nil, true),
+				createTestPodWithReadiness("pod-3", testNamespace, testDSName, "old-revision", true, nil, true),
+			},
+			desired:              2,
+			expectedNeedToDelete: 0,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			toDelete, need, err := r.analyzePods(test.pods, testRevision, test.desired, ds)
+			assert.NoError(t, err)
+			assert.Equal(t, test.expectedNeedToDelete, need)
+			for _, pod := range toDelete {
+				assert.True(t, pod.DeletionTimestamp.IsZero(), "must not re-delete a terminating pod")
+			}
+		})
+	}
+}
