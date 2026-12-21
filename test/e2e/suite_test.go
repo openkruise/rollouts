@@ -86,6 +86,20 @@ var _ = BeforeSuite(func(done Done) {
 		err = nil
 	}
 	Expect(err).Should(BeNil())
+	// Specs use the CRD right away; wait until it is established, or the first
+	// client call can fail API discovery for gateway.networking.k8s.io.
+	Eventually(func() bool {
+		crd := &crdv1.CustomResourceDefinition{}
+		if err := k8sClient.Get(context.TODO(), client.ObjectKey{Name: httprouteCRD.Name}, crd); err != nil {
+			return false
+		}
+		for _, c := range crd.Status.Conditions {
+			if c.Type == crdv1.Established && c.Status == crdv1.ConditionTrue {
+				return true
+			}
+		}
+		return false
+	}, time.Minute, time.Second).Should(BeTrue())
 
 	close(done)
 	By("Finished setting up test environment")
