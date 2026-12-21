@@ -808,6 +808,108 @@ func TestReconcileRolloutProgressing(t *testing.T) {
 				return s
 			},
 		},
+		{
+			name: "ReconcileRolloutProgressing finalizing -> new release admitted while finalising restarts the rollout",
+			getObj: func() ([]*apps.Deployment, []*apps.ReplicaSet) {
+				dep1 := deploymentDemo.DeepCopy()
+				dep1.Spec.Template.Spec.Containers[0].Image = "echoserver:v3"
+				dep2 := deploymentDemo.DeepCopy()
+				dep2.UID = "1ca4d850-9ec3-48bd-84cb-19f2e8cf4180"
+				dep2.Name = dep1.Name + "-canary"
+				dep2.Labels[util.CanaryDeploymentLabel] = dep1.Name
+				rs1 := rsDemo.DeepCopy()
+				rs2 := rsDemo.DeepCopy()
+				rs2.Name = "echoserver-canary-2"
+				rs2.OwnerReferences = []metav1.OwnerReference{
+					{
+						APIVersion: "apps/v1",
+						Kind:       "Deployment",
+						Name:       dep2.Name,
+						UID:        "1ca4d850-9ec3-48bd-84cb-19f2e8cf4180",
+						Controller: utilpointer.Bool(true),
+					},
+				}
+				rs2.Labels["pod-template-hash"] = "pod-template-hash-v2"
+				rs2.Spec.Template.Spec.Containers[0].Image = "echoserver:v2"
+				return []*apps.Deployment{dep1, dep2}, []*apps.ReplicaSet{rs1, rs2}
+			},
+			getNetwork: func() ([]*corev1.Service, []*netv1.Ingress) {
+				return []*corev1.Service{demoService.DeepCopy()}, []*netv1.Ingress{demoIngress.DeepCopy()}
+			},
+			getRollout: func() (*v1beta1.Rollout, *v1beta1.BatchRelease, *v1alpha1.TrafficRouting) {
+				obj := rolloutDemo.DeepCopy()
+				obj.Status.CanaryStatus.ObservedWorkloadGeneration = 2
+				obj.Status.CanaryStatus.RolloutHash = "f55bvd874d5f2fzvw46bv966x4bwbdv4wx6bd9f7b46ww788954b8z8w29b7wxfd"
+				obj.Status.CanaryStatus.StableRevision = "pod-template-hash-v1"
+				obj.Status.CanaryStatus.CanaryRevision = "88bd5dbfd"
+				obj.Status.CanaryStatus.CurrentStepIndex = 3
+				obj.Status.CanaryStatus.CanaryReplicas = 5
+				obj.Status.CanaryStatus.CanaryReadyReplicas = 3
+				obj.Status.CanaryStatus.PodTemplateHash = "pod-template-hash-v2"
+				obj.Status.CanaryStatus.CurrentStepState = v1beta1.CanaryStepStateCompleted
+				obj.Status.CanaryStatus.FinalisingStep = v1beta1.FinalisingStepResumeWorkload
+				cond := util.GetRolloutCondition(obj.Status, v1beta1.RolloutConditionProgressing)
+				cond.Reason = v1alpha1.ProgressingReasonFinalising
+				util.SetRolloutCondition(&obj.Status, *cond)
+				return obj, nil, nil
+			},
+			expectStatus: func() *v1beta1.RolloutStatus {
+				s := rolloutDemo.Status.DeepCopy()
+				s.Clear()
+				return s
+			},
+		},
+		{
+			name: "ReconcileRolloutProgressing cancelling -> new release admitted while cancelling restarts the rollout",
+			getObj: func() ([]*apps.Deployment, []*apps.ReplicaSet) {
+				dep1 := deploymentDemo.DeepCopy()
+				dep1.Spec.Template.Spec.Containers[0].Image = "echoserver:v3"
+				dep2 := deploymentDemo.DeepCopy()
+				dep2.UID = "1ca4d850-9ec3-48bd-84cb-19f2e8cf4180"
+				dep2.Name = dep1.Name + "-canary"
+				dep2.Labels[util.CanaryDeploymentLabel] = dep1.Name
+				rs1 := rsDemo.DeepCopy()
+				rs2 := rsDemo.DeepCopy()
+				rs2.Name = "echoserver-canary-2"
+				rs2.OwnerReferences = []metav1.OwnerReference{
+					{
+						APIVersion: "apps/v1",
+						Kind:       "Deployment",
+						Name:       dep2.Name,
+						UID:        "1ca4d850-9ec3-48bd-84cb-19f2e8cf4180",
+						Controller: utilpointer.Bool(true),
+					},
+				}
+				rs2.Labels["pod-template-hash"] = "pod-template-hash-v2"
+				rs2.Spec.Template.Spec.Containers[0].Image = "echoserver:v2"
+				return []*apps.Deployment{dep1, dep2}, []*apps.ReplicaSet{rs1, rs2}
+			},
+			getNetwork: func() ([]*corev1.Service, []*netv1.Ingress) {
+				return []*corev1.Service{demoService.DeepCopy()}, []*netv1.Ingress{demoIngress.DeepCopy()}
+			},
+			getRollout: func() (*v1beta1.Rollout, *v1beta1.BatchRelease, *v1alpha1.TrafficRouting) {
+				obj := rolloutDemo.DeepCopy()
+				obj.Status.CanaryStatus.ObservedWorkloadGeneration = 2
+				obj.Status.CanaryStatus.RolloutHash = "f55bvd874d5f2fzvw46bv966x4bwbdv4wx6bd9f7b46ww788954b8z8w29b7wxfd"
+				obj.Status.CanaryStatus.StableRevision = "pod-template-hash-v1"
+				obj.Status.CanaryStatus.CanaryRevision = "88bd5dbfd"
+				obj.Status.CanaryStatus.CurrentStepIndex = 3
+				obj.Status.CanaryStatus.CanaryReplicas = 5
+				obj.Status.CanaryStatus.CanaryReadyReplicas = 3
+				obj.Status.CanaryStatus.PodTemplateHash = "pod-template-hash-v2"
+				obj.Status.CanaryStatus.CurrentStepState = v1beta1.CanaryStepStateCompleted
+				obj.Status.CanaryStatus.FinalisingStep = v1beta1.FinalisingStepResumeWorkload
+				cond := util.GetRolloutCondition(obj.Status, v1beta1.RolloutConditionProgressing)
+				cond.Reason = v1alpha1.ProgressingReasonCancelling
+				util.SetRolloutCondition(&obj.Status, *cond)
+				return obj, nil, nil
+			},
+			expectStatus: func() *v1beta1.RolloutStatus {
+				s := rolloutDemo.Status.DeepCopy()
+				s.Clear()
+				return s
+			},
+		},
 	}
 
 	for _, cs := range cases {
@@ -1146,5 +1248,32 @@ func TestReCalculateCanaryStepIndex(t *testing.T) {
 				t.Fatalf("expect %d, but %d", cs.expectStepIndex, newStepIndex)
 			}
 		})
+	}
+}
+
+// A BatchRelease that finalises for success waits for the workload to be resumed. When a new release
+// is admitted meanwhile the workload is paused again, so restarting must stop that wait first.
+func TestRestartForNewReleaseRelaxesFinalizingPolicy(t *testing.T) {
+	rollout := rolloutDemo.DeepCopy()
+	rollout.Spec.Strategy.Canary.TrafficRoutings = nil
+	br := batchDemo.DeepCopy()
+	br.Spec.ReleasePlan.BatchPartition = nil
+	br.Spec.ReleasePlan.FinalizingPolicy = v1beta1.WaitResumeFinalizingPolicyType
+	br.Finalizers = []string{"rollouts.kruise.io/batch-release-finalizer"} // keeps it around once deleted
+	fc := fake.NewClientBuilder().WithScheme(scheme).WithObjects(rollout, br).WithStatusSubresource(&v1beta1.Rollout{}).Build()
+	r := &RolloutReconciler{Client: fc, Scheme: scheme, Recorder: record.NewFakeRecorder(10)}
+	r.trafficRoutingManager = trafficrouting.NewTrafficRoutingManager(fc)
+	r.canaryManager = &canaryReleaseManager{Client: fc, trafficRoutingManager: r.trafficRoutingManager, recorder: r.Recorder}
+
+	c := &RolloutContext{Rollout: rollout, NewStatus: rollout.Status.DeepCopy(), Workload: &util.Workload{}}
+	if _, err := r.restartForNewRelease(c); err != nil {
+		t.Fatalf("restartForNewRelease: %v", err)
+	}
+	got := &v1beta1.BatchRelease{}
+	if err := fc.Get(context.TODO(), client.ObjectKeyFromObject(br), got); err != nil {
+		t.Fatalf("get BatchRelease: %v", err)
+	}
+	if got.Spec.ReleasePlan.FinalizingPolicy != v1beta1.ImmediateFinalizingPolicyType {
+		t.Fatalf("expected finalizingPolicy %s, got %s", v1beta1.ImmediateFinalizingPolicyType, got.Spec.ReleasePlan.FinalizingPolicy)
 	}
 }

@@ -422,6 +422,31 @@ func TestHandlerDeployment(t *testing.T) {
 			},
 		},
 		{
+			// Disabling removes the workload annotation first, so a template change admitted now
+			// would pause the Deployment and leave it paused once the Rollout is Disabled.
+			name: "deployment image v1->v2, matched rollout is being disabled",
+			getObjs: func() (*apps.Deployment, *apps.Deployment) {
+				oldObj := deploymentDemo.DeepCopy()
+				newObj := deploymentDemo.DeepCopy()
+				newObj.Spec.Template.Spec.Containers[0].Image = "echoserver:v2"
+				return oldObj, newObj
+			},
+			expectObj: func() *apps.Deployment {
+				obj := deploymentDemo.DeepCopy()
+				obj.Spec.Template.Spec.Containers[0].Image = "echoserver:v2"
+				return obj
+			},
+			getRs: func() []*apps.ReplicaSet {
+				rs := rsDemo.DeepCopy()
+				return []*apps.ReplicaSet{rs}
+			},
+			getRollout: func() *appsv1beta1.Rollout {
+				obj := rolloutDemo.DeepCopy()
+				obj.Status.Phase = appsv1beta1.RolloutPhaseDisabling
+				return obj
+			},
+		},
+		{
 			name: "deployment restart, feature gate disabled",
 			getObjs: func() (*apps.Deployment, *apps.Deployment) {
 				oldObj := deploymentDemo.DeepCopy()

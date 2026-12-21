@@ -24,6 +24,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -127,6 +128,9 @@ func (r *RolloutReconciler) reconcileRolloutProgressing(rollout *v1beta1.Rollout
 		var done bool
 		rolloutContext.WaitReady = true
 		rolloutContext.FinalizeReason = v1beta1.FinaliseReasonSuccess
+		if isNewReleaseAdmittedWhileFinalising(rollout, workload) {
+			return r.restartForNewRelease(rolloutContext)
+		}
 		done, err = r.doFinalising(rolloutContext)
 		if err != nil {
 			return nil, err
@@ -152,6 +156,9 @@ func (r *RolloutReconciler) reconcileRolloutProgressing(rollout *v1beta1.Rollout
 		klog.Infof("rollout(%s/%s) is Progressing, and in reason(%s)", rollout.Namespace, rollout.Name, cond.Reason)
 		var done bool
 		rolloutContext.FinalizeReason = v1beta1.FinaliseReasonRollback
+		if isNewReleaseAdmittedWhileFinalising(rollout, workload) {
+			return r.restartForNewRelease(rolloutContext)
+		}
 		done, err = r.doFinalising(rolloutContext)
 		if err != nil {
 			return nil, err
@@ -278,6 +285,51 @@ func (r *RolloutReconciler) handleContinuousRelease(c *RolloutContext) error {
 		klog.Infof("rollout(%s/%s) workload is continuous publishing, reset incomplete, and recheck(%s)", c.Rollout.Namespace, c.Rollout.Name, expectedTime.String())
 	}
 	return nil
+}
+
+// isNewReleaseAdmittedWhileFinalising reports whether a new pod template was released while the
+// Rollout was already finalising (or cancelling) the previous release.
+//
+// Finalising removes the in-progressing annotation from the workload first, so the workload webhook
+// admits a template change made at that point as the start of a new release: it pauses the workload
+// and marks it as in-progressing again. Finalising must not carry on in that case. BatchRelease
+// finalising unpauses the workload and the webhook pauses it again, so finalising never completes
+// for a canary-style release, and for a partition-style release finalising ends with the in-progressing
+// annotation removed and the workload left paused with nothing driving it.
+func isNewReleaseAdmittedWhileFinalising(rollout *v1beta1.Rollout, workload *util.Workload) bool {
+	if rollout.Spec.Strategy.IsBlueGreenRelease() {
+		// blue-green does not support continuous release
+		return false
+	}
+	if _, ok := workload.Annotations[util.InRolloutProgressingAnnotation]; !ok {
+		return false
+	}
+	return isContinuousRelease(rollout, workload)
+}
+
+// restartForNewRelease restarts the Rollout for the newest workload revision, the same way a template
+// change in the middle of a release does.
+func (r *RolloutReconciler) restartForNewRelease(c *RolloutContext) (*time.Time, error) {
+	// Finalising for success asks the BatchRelease to wait until every pod of the workload is
+	// updated and the workload is no longer paused. The workload was paused again for the new
+	// release, so that wait can never end and would block removing the BatchRelease.
+	if releaseManager, err := r.getReleaseManager(c.Rollout); err == nil {
+		cli := releaseManager.fetchClient()
+		br, err := fetchBatchRelease(cli, c.Rollout.Namespace, c.Rollout.Name)
+		if err != nil && !errors.IsNotFound(err) {
+			return nil, err
+		}
+		if err == nil && br.Spec.ReleasePlan.FinalizingPolicy == v1beta1.WaitResumeFinalizingPolicyType {
+			body := fmt.Sprintf(`{"spec":{"releasePlan":{"finalizingPolicy":"%s"}}}`, v1beta1.ImmediateFinalizingPolicyType)
+			if err := cli.Patch(context.TODO(), br, client.RawPatch(types.MergePatchType, []byte(body))); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := r.handleContinuousRelease(c); err != nil {
+		return nil, err
+	}
+	return c.RecheckTime, nil
 }
 
 func (r *RolloutReconciler) handleRollbackDirectly(rollout *v1beta1.Rollout, workload *util.Workload, newStatus *v1beta1.RolloutStatus) error {

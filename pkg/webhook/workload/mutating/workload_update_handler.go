@@ -458,7 +458,9 @@ func (h *WorkloadHandler) fetchMatchedRollout(obj client.Object) (*appsv1beta1.R
 		if !rollout.DeletionTimestamp.IsZero() {
 			continue
 		}
-		if rollout.Status.Phase == appsv1beta1.RolloutPhaseDisabled {
+		// A Rollout that is being disabled releases its workload (including removing the
+		// in-progressing annotation), so it must not take a new release either.
+		if rollout.Status.Phase == appsv1beta1.RolloutPhaseDisabled || rollout.Status.Phase == appsv1beta1.RolloutPhaseDisabling {
 			klog.Infof("Disabled rollout(%s/%s) fetched when fetching matched rollout", rollout.Namespace, rollout.Name)
 			continue
 		}
