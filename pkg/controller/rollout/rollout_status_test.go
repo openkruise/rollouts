@@ -20,9 +20,12 @@ import (
 	"context"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/record"
 	utilpointer "k8s.io/utils/pointer"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/openkruise/rollouts/api/v1beta1"
@@ -174,4 +177,34 @@ func TestCalculateRolloutStatus(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A user resumes a paused step by patching currentStepState. A reconcile that computed its status from
+// the paused object must not overwrite that change with the stale paused state.
+func TestUpdateRolloutStatusKeepsConcurrentStepStateChange(t *testing.T) {
+	paused := v1beta1.RolloutStatus{
+		Phase: v1beta1.RolloutPhaseProgressing,
+		CanaryStatus: &v1beta1.CanaryStatus{CommonStatus: v1beta1.CommonStatus{
+			CurrentStepIndex: 1, CurrentStepState: v1beta1.CanaryStepStatePaused,
+		}},
+	}
+	stored := &v1beta1.Rollout{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "ns"}, Status: *paused.DeepCopy()}
+	stored.Status.CanaryStatus.CurrentStepState = v1beta1.CanaryStepStateReady // user resumed
+
+	fc := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1beta1.Rollout{}).WithObjects(stored).Build()
+	r := &RolloutReconciler{Client: fc, Scheme: scheme, Recorder: record.NewFakeRecorder(10)}
+
+	base := &v1beta1.Rollout{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "ns"}, Status: *paused.DeepCopy()}
+	newStatus := *paused.DeepCopy()
+	newStatus.Message = "stale recomputation"
+	if err := r.updateRolloutStatusInternal(base, newStatus); err != nil {
+		t.Fatal(err)
+	}
+	got := &v1beta1.Rollout{}
+	if err := fc.Get(context.TODO(), client.ObjectKey{Namespace: "ns", Name: "r"}, got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.CanaryStatus.CurrentStepState != v1beta1.CanaryStepStateReady {
+		t.Fatalf("resume was overwritten, step state is %s", got.Status.CanaryStatus.CurrentStepState)
+	}
 }
