@@ -353,6 +353,15 @@ func (m *canaryReleaseManager) doCanaryFinalising(c *RolloutContext) (bool, erro
 		retry, err = finalizingBatchRelease(m.Client, c)
 	// delete batchRelease
 	case v1beta1.FinalisingStepReleaseWorkloadControl:
+		// FinalisingStep is persisted in status, and may have been written by an older controller version whose
+		// success sequence ran ResumeWorkload after RemoveCanaryService. Continuing from such a step skips
+		// ResumeWorkload, so make sure the BatchRelease is promoted before deleting it, otherwise the workload
+		// will be left paused/partitioned. It is a no-op if ResumeWorkload has already been done.
+		if c.FinalizeReason == v1beta1.FinaliseReasonSuccess {
+			if retry, err = finalizingBatchRelease(m.Client, c); err != nil || retry {
+				return false, err
+			}
+		}
 		retry, err = removeBatchRelease(m.Client, c)
 	// restore the gateway resources (ingress/gatewayAPI/Istio), that means
 	// only stable Service will accept the traffic
@@ -454,6 +463,22 @@ func nextCanaryTask(reason string, currentTask v1beta1.FinalisingStepType) v1bet
 	//REVIEW - should we consider more complex scenarios?
 	// like, user rollbacks the workload and disables the Rollout at the same time?
 	switch reason {
+	// in success, the gateway resources must keep routing matched traffic (e.g. header/sourceLabels based
+	// A/B testing or swimlane traffic) to the canary Service until the stable workload is fully upgraded.
+	// Otherwise, the matched traffic, which may rely on APIs only available in the new version, will fall
+	// back to the stable Service and hit old pods during the whole rolling update of the stable workload.
+	// - the selector of the stable Service is removed first, so the stable Service won't lose all endpoints
+	//   when old pods are replaced by new pods.
+	// - the canary workload is only garbage collected after BatchRelease is deleted in the last step,
+	//   so the canary Service always has endpoints before the gateway resources are restored.
+	case v1beta1.FinaliseReasonSuccess: // success
+		taskSequence = []v1beta1.FinalisingStepType{
+			v1beta1.FinalisingStepRestoreStableService,
+			v1beta1.FinalisingStepResumeWorkload,       // scale up new, scale down old, wait until all ready
+			v1beta1.FinalisingStepRouteTrafficToStable, // all stable pods are of new version now
+			v1beta1.FinalisingStepRemoveCanaryService,
+			v1beta1.FinalisingStepReleaseWorkloadControl,
+		}
 	// in rollback, we cannot remove selector of the stable service in the first step,
 	// which may cause some traffic to problematic new version, so we should route all traffic to stable service
 	// in the first step
@@ -465,7 +490,7 @@ func nextCanaryTask(reason string, currentTask v1beta1.FinalisingStepType) v1bet
 			v1beta1.FinalisingStepRestoreStableService,
 			v1beta1.FinalisingStepRemoveCanaryService,
 		}
-	default: // others: success/disabled/deleting rollout
+	default: // others: continuous/disabled/deleting rollout
 		taskSequence = []v1beta1.FinalisingStepType{
 			v1beta1.FinalisingStepRestoreStableService,
 			v1beta1.FinalisingStepRouteTrafficToStable,
