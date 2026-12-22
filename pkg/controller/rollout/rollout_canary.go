@@ -353,6 +353,15 @@ func (m *canaryReleaseManager) doCanaryFinalising(c *RolloutContext) (bool, erro
 		retry, err = finalizingBatchRelease(m.Client, c)
 	// delete batchRelease
 	case v1beta1.FinalisingStepReleaseWorkloadControl:
+		// FinalisingStep is persisted in status, and may have been written by an older controller version whose
+		// success sequence ran ResumeWorkload after RemoveCanaryService. Continuing from such a step skips
+		// ResumeWorkload, so make sure the BatchRelease is promoted before deleting it, otherwise the workload
+		// will be left paused/partitioned. It is a no-op if ResumeWorkload has already been done.
+		if c.FinalizeReason == v1beta1.FinaliseReasonSuccess {
+			if retry, err = finalizingBatchRelease(m.Client, c); err != nil || retry {
+				return false, err
+			}
+		}
 		retry, err = removeBatchRelease(m.Client, c)
 	// restore the gateway resources (ingress/gatewayAPI/Istio), that means
 	// only stable Service will accept the traffic

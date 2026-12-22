@@ -886,3 +886,100 @@ func TestNextCanaryTask(t *testing.T) {
 		})
 	}
 }
+
+// The success sequence was reordered, while FinalisingStep is persisted in the Rollout status. This test verifies
+// that a finalising process started by an older controller can be taken over: no matter which step was persisted,
+// the BatchRelease must be promoted and completed before it is deleted.
+func TestCanaryFinalisingSuccessResumedFromPersistedStep(t *testing.T) {
+	cases := []struct {
+		name string
+		step v1beta1.FinalisingStepType
+		// whether ResumeWorkload had been done by the older controller
+		promoted bool
+	}{
+		{name: "restore stable service", step: v1beta1.FinalisingStepRestoreStableService},
+		{name: "route traffic to stable", step: v1beta1.FinalisingStepRouteTrafficToStable},
+		{name: "remove canary service", step: v1beta1.FinalisingStepRemoveCanaryService},
+		{name: "resume workload", step: v1beta1.FinalisingStepResumeWorkload},
+		{name: "release workload control", step: v1beta1.FinalisingStepReleaseWorkloadControl, promoted: true},
+	}
+
+	for _, cs := range cases {
+		t.Run(cs.name, func(t *testing.T) {
+			rollout := rolloutDemo.DeepCopy()
+			// traffic routing is irrelevant here, and leaving it out avoids waiting for grace periods
+			rollout.Spec.Strategy.Canary.TrafficRoutings = nil
+			rollout.Status.CanaryStatus.FinalisingStep = cs.step
+			br := batchDemo.DeepCopy()
+			br.Namespace, br.Name = rollout.Namespace, rollout.Name
+			br.Spec.ReleasePlan.BatchPartition = utilpointer.Int32(0)
+			br.Status.Phase = v1beta1.RolloutPhaseProgressing
+			if cs.promoted {
+				br.Spec.ReleasePlan.BatchPartition = nil
+				br.Spec.ReleasePlan.FinalizingPolicy = v1beta1.WaitResumeFinalizingPolicyType
+				br.Status.Phase = v1beta1.RolloutPhaseCompleted
+			}
+			dep := deploymentDemo.DeepCopy()
+
+			cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(rollout, br, dep).Build()
+			m := &canaryReleaseManager{
+				Client:                cli,
+				trafficRoutingManager: trafficrouting.NewTrafficRoutingManager(cli),
+				recorder:              record.NewFakeRecorder(10),
+			}
+			workload, err := util.NewControllerFinder(cli).GetWorkloadForRef(rollout)
+			if err != nil {
+				t.Fatalf("get workload failed: %v", err)
+			}
+			c := &RolloutContext{
+				Rollout:        rollout,
+				NewStatus:      rollout.Status.DeepCopy(),
+				Workload:       workload,
+				WaitReady:      true,
+				FinalizeReason: v1beta1.FinaliseReasonSuccess,
+			}
+
+			completed := cs.promoted
+			for i := 0; i < 20; i++ {
+				done, err := m.doCanaryFinalising(c)
+				if err != nil {
+					t.Fatalf("finalising failed at step %s: %v", c.NewStatus.CanaryStatus.FinalisingStep, err)
+				}
+
+				got := &v1beta1.BatchRelease{}
+				err = cli.Get(context.TODO(), client.ObjectKeyFromObject(br), got)
+				if client.IgnoreNotFound(err) != nil {
+					t.Fatalf("get BatchRelease failed: %v", err)
+				}
+				if err != nil && !completed {
+					t.Fatalf("BatchRelease is deleted before the workload is resumed")
+				}
+				if done {
+					if err == nil {
+						t.Fatalf("finalising is done, but BatchRelease still exists")
+					}
+					return
+				}
+				// act as the BatchRelease controller: complete the promoted BatchRelease
+				if err == nil && !completed && got.Spec.ReleasePlan.BatchPartition == nil {
+					if got.Spec.ReleasePlan.FinalizingPolicy != v1beta1.WaitResumeFinalizingPolicyType {
+						t.Fatalf("unexpected finalizing policy %s", got.Spec.ReleasePlan.FinalizingPolicy)
+					}
+					// BatchRelease must not be deleted while the workload is still being upgraded
+					if done, err := m.doCanaryFinalising(c); err != nil || done {
+						t.Fatalf("expect to wait for the workload, but got done(%v) err(%v)", done, err)
+					}
+					if err := cli.Get(context.TODO(), client.ObjectKeyFromObject(br), got); err != nil {
+						t.Fatalf("get BatchRelease failed: %v", err)
+					}
+					got.Status.Phase = v1beta1.RolloutPhaseCompleted
+					if err := cli.Update(context.TODO(), got); err != nil {
+						t.Fatalf("update BatchRelease failed: %v", err)
+					}
+					completed = true
+				}
+			}
+			t.Fatalf("finalising is not done, current step %s", c.NewStatus.CanaryStatus.FinalisingStep)
+		})
+	}
+}
