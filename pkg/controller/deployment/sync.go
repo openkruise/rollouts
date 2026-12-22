@@ -319,7 +319,14 @@ func (dc *DeploymentController) scale(ctx context.Context, deployment *apps.Depl
 
 		allowedSize := int32(0)
 		if *(deployment.Spec.Replicas) > 0 {
-			allowedSize = *(deployment.Spec.Replicas) + deploymentutil.MaxSurge(deployment, &dc.strategy)
+			allowedSize = *(deployment.Spec.Replicas)
+			// When scaling up, keep the surge that getReplicaSetFraction() accounts for.
+			// Otherwise a scale up during a surging rollout is handled as a scale down and
+			// can remove the available old replicas. Other syncs (scale down, paused) keep
+			// the total at spec.replicas, so the surge is still removed there.
+			if isScalingUp(deployment, allRSs) {
+				allowedSize += deploymentutil.MaxSurge(deployment, &dc.strategy)
+			}
 		}
 
 		// Number of additional replicas that can be either added or removed from the total
@@ -593,4 +600,16 @@ func (dc *DeploymentController) isScalingEvent(ctx context.Context, d *apps.Depl
 		}
 	}
 	return false, nil
+}
+
+// isScalingUp checks whether spec.replicas is larger than the desired-replicas annotation
+// of any of the active replica sets, i.e. the deployment is being scaled up.
+func isScalingUp(d *apps.Deployment, activeRSs []*apps.ReplicaSet) bool {
+	for _, rs := range activeRSs {
+		desired, ok := deploymentutil.GetReplicasAnnotation(rs)
+		if ok && desired < *(d.Spec.Replicas) {
+			return true
+		}
+	}
+	return false
 }
