@@ -319,7 +319,7 @@ func (dc *DeploymentController) scale(ctx context.Context, deployment *apps.Depl
 
 		allowedSize := int32(0)
 		if *(deployment.Spec.Replicas) > 0 {
-			allowedSize = *(deployment.Spec.Replicas)
+			allowedSize = *(deployment.Spec.Replicas) + deploymentutil.MaxSurge(deployment, &dc.strategy)
 		}
 
 		// Number of additional replicas that can be either added or removed from the total
