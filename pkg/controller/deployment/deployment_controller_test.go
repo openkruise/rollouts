@@ -128,6 +128,18 @@ func TestSyncDeployment(t *testing.T) {
 			intstrutil.FromInt(5), intstrutil.FromInt(0), intstrutil.FromString("30%"),
 			6, 4,
 		},
+		"scale down: maxSurge>0, new pods not ready, keep old pods": {
+			[]int32{3}, 3, 2,
+			[]int32{3}, 0, 3,
+			intstrutil.FromString("100%"), intstrutil.FromInt(3), intstrutil.FromInt(0),
+			1, 1,
+		},
+		"scale down: maxSurge>0, partially surged, keep old pods": {
+			[]int32{3}, 2, 2,
+			[]int32{3}, 0, 3,
+			intstrutil.FromString("100%"), intstrutil.FromInt(2), intstrutil.FromInt(0),
+			1, 1,
+		},
 		"scale down: maxSurge>0, keep the partition proportion": {
 			[]int32{6}, 4, 5,
 			[]int32{6}, 4, 10,

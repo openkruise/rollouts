@@ -413,6 +413,20 @@ func MaxSurge(deployment *apps.Deployment, strategy *rolloutsv1alpha1.Deployment
 	return maxSurge
 }
 
+// GetScaleDownProportion estimates how many replicas the provided replica set should lose when the
+// active replica sets, which have currentReplicas in total, are scaled down to allowedSize. Each
+// replica set keeps its share of the current total, so the replicas that are removed (including the
+// surge) are spread over all active replica sets instead of being taken from a single one.
+func GetScaleDownProportion(rs *apps.ReplicaSet, allowedSize, currentReplicas, deploymentReplicasToAdd, deploymentReplicasAdded int32) int32 {
+	if rs == nil || *(rs.Spec.Replicas) == 0 || currentReplicas == 0 || deploymentReplicasToAdd >= 0 || deploymentReplicasToAdd == deploymentReplicasAdded {
+		return int32(0)
+	}
+	newRSsize := float64(*(rs.Spec.Replicas)) * float64(allowedSize) / float64(currentReplicas)
+	rsFraction := integer.RoundToInt32(newRSsize) - *(rs.Spec.Replicas)
+	// Do not scale down more than the replicas that are still allowed to be removed.
+	return integer.Int32Max(rsFraction, deploymentReplicasToAdd-deploymentReplicasAdded)
+}
+
 // GetProportion will estimate the proportion for the provided replica set using 1. the current size
 // of the parent deployment, 2. the replica count that needs be added on the replica sets of the
 // deployment, and 3. the total replicas added in the replica sets of the deployment so far.
