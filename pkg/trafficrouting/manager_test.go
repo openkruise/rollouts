@@ -750,19 +750,14 @@ func TestDoTrafficRoutingWithIstio(t *testing.T) {
 	)
 	cases := []struct {
 		name                string
-		getService          func() []*corev1.Service
 		getUnstructureds    func() []*unstructured.Unstructured
 		getRollout          func() (*v1beta1.Rollout, *util.Workload)
 		expectUnstructureds func() []*unstructured.Unstructured
+		expectCanaryService bool
 		expectDone          bool
 	}{
 		{
 			name: "Test with DisableGenerateCanaryService: false",
-			getService: func() []*corev1.Service {
-				s1 := demoService.DeepCopy()
-				s1.Spec.Selector[apps.DefaultDeploymentUniqueLabelKey] = "podtemplatehash-v1"
-				return []*corev1.Service{s1}
-			},
 			getUnstructureds: func() []*unstructured.Unstructured {
 				objects := make([]*unstructured.Unstructured, 0)
 				u := &unstructured.Unstructured{}
@@ -809,18 +804,11 @@ func TestDoTrafficRoutingWithIstio(t *testing.T) {
 				objects = append(objects, u)
 				return objects
 			},
-			expectDone: true,
+			expectCanaryService: true,
+			expectDone:          true,
 		},
 		{
 			name: "Test with DisableGenerateCanaryService: true",
-			getService: func() []*corev1.Service {
-				s1 := demoService.DeepCopy()
-				s1.Spec.Selector[apps.DefaultDeploymentUniqueLabelKey] = "podtemplatehash-v1"
-				// s2 := demoService.DeepCopy()
-				// s2.Name = "echoserver-canary"
-				// s2.Spec.Selector[apps.DefaultDeploymentUniqueLabelKey] = "podtemplatehash-v2"
-				return []*corev1.Service{s1}
-			},
 			getUnstructureds: func() []*unstructured.Unstructured {
 				objects := make([]*unstructured.Unstructured, 0)
 				u := &unstructured.Unstructured{}
@@ -874,8 +862,8 @@ func TestDoTrafficRoutingWithIstio(t *testing.T) {
 	}
 	for _, cs := range cases {
 		t.Run(cs.name, func(t *testing.T) {
-			ss := cs.getService()
-			client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ss[0], istioLuaConfig.DeepCopy()).Build()
+			stableService := demoService.DeepCopy()
+			client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(stableService, istioLuaConfig.DeepCopy()).Build()
 			for _, obj := range cs.getUnstructureds() {
 				err := client.Create(context.TODO(), obj)
 				if err != nil {
@@ -924,6 +912,31 @@ func TestDoTrafficRoutingWithIstio(t *testing.T) {
 			}
 			if cs.expectDone != done {
 				t.Fatalf("DoTrafficRouting expect(%v), but get(%v)", cs.expectDone, done)
+			}
+			stableKey := types.NamespacedName{Namespace: c.Namespace, Name: "echoserver"}
+			var actualStableService corev1.Service
+			if err := client.Get(context.TODO(), stableKey, &actualStableService); err != nil {
+				t.Fatalf("get stable Service: %v", err)
+			}
+			wantStableSelector := demoService.DeepCopy().Spec.Selector
+			canaryKey := types.NamespacedName{Namespace: c.Namespace, Name: "echoserver-canary"}
+			var canaryService corev1.Service
+			err = client.Get(context.TODO(), canaryKey, &canaryService)
+			if cs.expectCanaryService {
+				if err != nil {
+					t.Fatalf("get canary Service: %v", err)
+				}
+				wantStableSelector[c.RevisionLabelKey] = c.StableRevision
+				wantCanarySelector := demoService.DeepCopy().Spec.Selector
+				wantCanarySelector[c.RevisionLabelKey] = c.CanaryRevision
+				if !reflect.DeepEqual(canaryService.Spec.Selector, wantCanarySelector) {
+					t.Errorf("canary Service selector = %v, want %v", canaryService.Spec.Selector, wantCanarySelector)
+				}
+			} else if !errors.IsNotFound(err) {
+				t.Errorf("get canary Service error = %v, want NotFound", err)
+			}
+			if !reflect.DeepEqual(actualStableService.Spec.Selector, wantStableSelector) {
+				t.Errorf("stable Service selector = %v, want %v", actualStableService.Spec.Selector, wantStableSelector)
 			}
 			unst := cs.expectUnstructureds()
 			for _, obj := range unst {
