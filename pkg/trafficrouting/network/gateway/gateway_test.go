@@ -954,3 +954,27 @@ func TestBuildDesiredHTTPRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestFinalisePreservesRedirectRule(t *testing.T) {
+	controller := &gatewayController{conf: Config{StableService: "web-svc", CanaryService: "web-svc-canary"}}
+	redirect := gatewayv1beta1.HTTPRouteRule{
+		Matches: []gatewayv1beta1.HTTPRouteMatch{{
+			Path: &gatewayv1beta1.HTTPPathMatch{Value: utilpointer.String("/legacy")},
+		}},
+		Filters: []gatewayv1beta1.HTTPRouteFilter{{
+			Type:            gatewayv1beta1.HTTPRouteFilterRequestRedirect,
+			RequestRedirect: &gatewayv1beta1.HTTPRequestRedirectFilter{Scheme: utilpointer.String("https")},
+		}},
+	}
+	stable := routeDemo.DeepCopy().Spec.Rules[0]
+	stable.BackendRefs[0].Weight = utilpointer.Int32(1)
+	canary := stable.DeepCopy()
+	canary.BackendRefs[0].Name = "web-svc-canary"
+	rules := []gatewayv1beta1.HTTPRouteRule{redirect, stable, *canary}
+	want := []gatewayv1beta1.HTTPRouteRule{redirect, stable}
+
+	got := controller.buildDesiredHTTPRoute(rules, utilpointer.Int32(-1), nil)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected redirect and stable rule after finalisation, got %s", util.DumpJSON(got))
+	}
+}
