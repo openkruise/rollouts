@@ -73,12 +73,23 @@ func Ensure(client apiextensionsclientset.Interface, lister apiextensionslisters
 			continue
 		}
 
-		if crd.Spec.Conversion.Webhook == nil || !reflect.DeepEqual(crd.Spec.Conversion.Webhook.ClientConfig, webhookConfig) {
-			newCRD := crd.DeepCopy()
-			newCRD.Spec.Conversion.Webhook = &apiextensionsv1.WebhookConversion{
-				ClientConfig:             webhookConfig.DeepCopy(),
-				ConversionReviewVersions: []string{"v1", "v1beta1"},
+		current := crd.Spec.Conversion.Webhook
+		desired := &apiextensionsv1.WebhookConversion{
+			ClientConfig:             webhookConfig.DeepCopy(),
+			ConversionReviewVersions: []string{"v1", "v1beta1"},
+		}
+		// The Service port can differ from the webhook listener port. Keep it
+		// only when this CRD already points at the same Service.
+		if svc := desired.ClientConfig.Service; svc != nil && current != nil && current.ClientConfig != nil {
+			old := current.ClientConfig.Service
+			if old != nil && old.Name == svc.Name && old.Namespace == svc.Namespace && old.Port != nil {
+				*svc.Port = *old.Port
 			}
+		}
+
+		if !reflect.DeepEqual(current, desired) {
+			newCRD := crd.DeepCopy()
+			newCRD.Spec.Conversion.Webhook = desired
 			if _, err := client.ApiextensionsV1().CustomResourceDefinitions().Update(context.TODO(), newCRD, metav1.UpdateOptions{}); err != nil {
 				return fmt.Errorf("failed to update CRD %s: %v", newCRD.Name, err)
 			}
