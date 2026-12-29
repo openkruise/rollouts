@@ -133,6 +133,11 @@ func (r *gatewayController) buildDesiredHTTPRoute(rules []gatewayv1beta1.HTTPRou
 	if weight != nil && *weight == -1 {
 		for i := range rules {
 			rule := rules[i]
+			// Redirect rules have no backends. Only drop rules emptied by canary removal.
+			if len(rule.BackendRefs) == 0 {
+				desired = append(desired, rule)
+				continue
+			}
 			filterOutServiceBackendRef(&rule, r.conf.CanaryService)
 			_, stableRef := getServiceBackendRef(rule, r.conf.StableService)
 			if stableRef != nil {
